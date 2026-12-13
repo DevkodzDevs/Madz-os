@@ -1,0 +1,5 @@
+[services][madz-jarvis.desktop]
+_launch=Meta+J
+
+[services][madz-terminal.desktop]
+_launch=Meta+Return

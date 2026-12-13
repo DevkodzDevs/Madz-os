@@ -1,0 +1,11 @@
+[Unit]
+Description=Madz OS automatic system and AI model update
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/run/live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/madz-update
+Nice=10
+IOSchedulingClass=idle

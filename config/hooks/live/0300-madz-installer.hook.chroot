@@ -1,0 +1,40 @@
+#!/bin/sh
+# Calamares installer: Madz branding + btrfs (enables automatic snapshots / rollback)
+set -e
+B=/etc/calamares/branding
+if [ -d "$B/debian" ]; then
+  rm -rf "$B/madz"
+  cp -a "$B/debian" "$B/madz"
+  cp /usr/share/madz/madz-logo.png "$B/madz/madz-logo.png"
+  cp /usr/share/wallpapers/MadzOS/contents/images/3840x2160.png "$B/madz/welcome.png"
+  D="$B/madz/branding.desc"
+  sed -i \
+    -e 's/^componentName:.*/componentName:  madz/' \
+    -e 's/^\( *productName:\).*/\1         "Madz OS"/' \
+    -e 's/^\( *shortProductName:\).*/\1    "Madz OS"/' \
+    -e 's/^\( *version:\).*/\1             "1.0"/' \
+    -e 's/^\( *shortVersion:\).*/\1        "1.0"/' \
+    -e 's/^\( *versionedName:\).*/\1       "Madz OS 1.0 Nova"/' \
+    -e 's/^\( *shortVersionedName:\).*/\1  "Madz OS 1.0"/' \
+    -e 's/^\( *bootloaderEntryName:\).*/\1 "Madz OS"/' \
+    -e 's/^\( *productLogo:\).*/\1         "madz-logo.png"/' \
+    -e 's/^\( *productIcon:\).*/\1         "madz-logo.png"/' \
+    -e 's/^\( *productWelcome:\).*/\1      "welcome.png"/' \
+    -e 's/^\( *sidebarBackground:\).*/\1    "#060A18"/' \
+    -e 's/^\( *sidebarText:\).*/\1          "#D8F7FF"/' \
+    -e 's/^\( *sidebarTextSelect:\).*/\1    "#00F0FF"/' \
+    -e 's/^\( *sidebarTextHighlight:\).*/\1 "#FF2BD6"/' \
+    "$D"
+  sed -i 's/^branding:.*/branding: madz/' /etc/calamares/settings.conf
+fi
+P=/etc/calamares/modules/partition.conf
+[ -f "$P" ] && { grep -q '^defaultFileSystemType' "$P" && sed -i 's/^defaultFileSystemType:.*/defaultFileSystemType: "btrfs"/' "$P" || echo 'defaultFileSystemType: "btrfs"' >> "$P"; }
+# GRUB entry name on installed systems
+sed -i 's/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR="Madz OS"/' /etc/default/grub 2>/dev/null || true
+grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=.*splash' /etc/default/grub 2>/dev/null || \
+  sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 splash"/' /etc/default/grub 2>/dev/null || true
+# Installer icon on the live desktop
+mkdir -p /etc/skel/Desktop
+cp /usr/share/applications/install-debian.desktop /etc/skel/Desktop/install-madz.desktop 2>/dev/null && \
+  sed -i 's/^Name=.*/Name=Install Madz OS/; s|^Icon=.*|Icon=/usr/share/madz/madz-logo.svg|' /etc/skel/Desktop/install-madz.desktop && \
+  chmod +x /etc/skel/Desktop/install-madz.desktop || true

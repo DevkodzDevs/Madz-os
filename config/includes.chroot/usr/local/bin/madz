@@ -1,0 +1,290 @@
+#!/usr/bin/python3
+"""madz - the Madz OS AI terminal. Code and run your system by chatting.
+
+  madz                      interactive AI session in the current folder (agent mode)
+  madz "make a flask app"   one-shot request
+  cmd | madz explain        explain output / errors from a pipe
+  madz key nvidia <KEY>     save an NVIDIA NIM API key (free at build.nvidia.com)
+  madz model <name>         switch local model (e.g. qwen2.5-coder:14b)
+  madz status               show which AI engine is active
+  madz cmd "find big files" print just the command (zsh: Ctrl+Space does this inline)
+
+Inside a session:  !<cmd> runs a shell command yourself,  /clear  /model  /auto  /exit
+The AI proposes shell commands and file edits; nothing runs or changes without your OK
+(unless you turn on /auto for commands).
+"""
+from __future__ import annotations
+
+import difflib
+import os
+import re
+import readline  # noqa: F401  (line editing + history)
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/lib/madz")
+import madz_ai as ai  # noqa: E402
+
+# --------------------------------------------------------------------------- look
+C = {"cyan": "\033[38;5;51m", "mag": "\033[38;5;201m", "dim": "\033[2m", "bold": "\033[1m",
+     "green": "\033[38;5;48m", "red": "\033[38;5;203m", "yel": "\033[38;5;221m", "off": "\033[0m"}
+if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+    C = {k: "" for k in C}
+
+BANNER = f"""{C['cyan']}{C['bold']}
+   ███╗   ███╗ █████╗ ██████╗ ███████╗
+   ████╗ ████║██╔══██╗██╔══██╗╚══███╔╝   {C['mag']}AI TERMINAL{C['cyan']}
+   ██╔████╔██║███████║██║  ██║  ███╔╝    {C['off']}{C['dim']}talk, code, run.{C['cyan']}{C['bold']}
+   ██║╚██╔╝██║██╔══██║██║  ██║ ███╔╝
+   ██║ ╚═╝ ██║██║  ██║██████╔╝███████╗
+   ╚═╝     ╚═╝╚═╝  ╚═╝╚═════╝ ╚══════╝{C['off']}"""
+
+SYSTEM = """You are Madz, the AI pair-programmer built into the Madz OS terminal (Debian 13 based, KDE Plasma 6).
+You work like a senior engineer chatting with the user inside their terminal. Current folder: {cwd}
+Files here (partial): {files}
+
+How to act:
+- Be concise and friendly. Explain briefly, then act.
+- To run a shell command, put it in a fenced block tagged `bash`. One block per step. The user approves it,
+  then you will see its output and can continue. Prefer safe, non-destructive commands. Use sudo only when needed.
+- To create or overwrite a file, use a fenced block whose info string is `file:<relative/path>` containing the
+  COMPLETE new file content. The user sees a diff and approves it.
+- After the task is done, give a short summary and stop proposing commands.
+- Never invent command output. If you need information, run a command to get it.
+- The package manager is apt; extra apps via flatpak. Python venvs: python3 -m venv .venv
+"""
+
+BLOCK_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.S)
+DANGER = re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+(/|~|\$HOME)(\s|$)|\bmkfs\b|\bdd\s+if=|:\(\)\{|>\s*/dev/sd|\bchmod\s+-R\s+777\s+/")
+
+
+def say(text: str, color: str = "cyan") -> None:
+    print(f"{C[color]}{text}{C['off']}")
+
+
+def list_files(limit: int = 40) -> str:
+    try:
+        names = sorted(p.name + ("/" if p.is_dir() else "") for p in Path.cwd().iterdir()
+                       if not p.name.startswith("."))
+        return ", ".join(names[:limit]) or "(empty)"
+    except OSError:
+        return "(unreadable)"
+
+
+def stream_reply(messages: list[dict]) -> str:
+    out, in_think = [], False
+    sys.stdout.write(f"{C['mag']}◆ {C['off']}")
+    try:
+        for chunk in ai.chat_stream(messages, purpose="code"):
+            out.append(chunk)
+            # dim the model's private reasoning instead of hiding it completely
+            if "<think>" in chunk:
+                in_think = True
+                chunk = chunk.replace("<think>", C["dim"] + "(thinking) ")
+            if "</think>" in chunk:
+                in_think = False
+                chunk = chunk.replace("</think>", C["off"])
+            sys.stdout.write(chunk)
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        out.append("\n[interrupted by user]")
+    finally:
+        sys.stdout.write(C["off"] + "\n")
+    _ = in_think
+    return ai.strip_thinking("".join(out))
+
+
+def ask(prompt: str, default: str = "n") -> str:
+    try:
+        return (input(f"{C['yel']}{prompt}{C['off']} ") or default).strip().lower()
+    except EOFError:
+        return default
+
+
+def run_shell(cmd: str) -> str:
+    say(f"$ {cmd}", "dim")
+    proc = subprocess.run(cmd, shell=True, executable="/bin/bash", text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = proc.stdout
+    print(output, end="" if output.endswith("\n") else "\n")
+    status = "ok" if proc.returncode == 0 else f"exit code {proc.returncode}"
+    say(f"└─ {status}", "green" if proc.returncode == 0 else "red")
+    if len(output) > 6000:
+        output = output[:3000] + "\n...[truncated]...\n" + output[-3000:]
+    return f"$ {cmd}\n{output}\n[{status}]"
+
+
+def write_file(rel: str, content: str) -> str | None:
+    path = (Path.cwd() / rel).resolve()
+    old = path.read_text().splitlines(keepends=True) if path.exists() else []
+    new = content.splitlines(keepends=True)
+    diff = list(difflib.unified_diff(old, new, f"a/{rel}", f"b/{rel}"))
+    print(f"{C['bold']}{'edit' if old else 'new file'}: {rel}{C['off']}")
+    for line in diff[:200]:
+        col = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
+        print(f"{C[col]}{line.rstrip()}{C['off']}")
+    if ask("Apply this change? [y/N]") != "y":
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    say(f"✓ wrote {rel}", "green")
+    return f"Wrote {rel} ({len(new)} lines)."
+
+
+class Session:
+    def __init__(self, auto: bool = False):
+        self.auto = auto
+        self.messages = [{"role": "system", "content": SYSTEM.format(cwd=os.getcwd(), files=list_files())}]
+
+    def turn(self, user_text: str, max_steps: int = 8) -> None:
+        self.messages.append({"role": "user", "content": user_text})
+        for _ in range(max_steps):
+            reply = stream_reply(self.messages)
+            self.messages.append({"role": "assistant", "content": reply})
+            results = self.act(reply)
+            if not results:
+                return
+            self.messages.append({"role": "user", "content": "Results:\n" + "\n\n".join(results)})
+        say("(step limit reached, tell me how to continue)", "dim")
+
+    def act(self, reply: str) -> list[str]:
+        results = []
+        for tag, body in BLOCK_RE.findall(reply):
+            tag = tag.strip()
+            if tag.startswith("file:"):
+                res = write_file(tag[5:].strip(), body)
+                results.append(res or f"User declined writing {tag[5:].strip()}.")
+            elif tag in ("bash", "sh", "shell", "zsh", "console"):
+                cmd = "\n".join(line[2:] if line.startswith("$ ") else line for line in body.strip().splitlines())
+                if not cmd:
+                    continue
+                risky = bool(DANGER.search(cmd))
+                if risky:
+                    say("⚠ This command looks destructive.", "red")
+                if self.auto and not risky:
+                    choice = "y"
+                else:
+                    print(f"{C['bold']}{cmd}{C['off']}")
+                    choice = ask("Run it? [y]es / [n]o / [e]dit / [q]uit task", "n")
+                if choice == "e":
+                    try:
+                        cmd = input("edit> ") or cmd
+                    except EOFError:
+                        pass
+                    choice = "y"
+                if choice == "q":
+                    results.append("User stopped the task.")
+                    return []
+                results.append(run_shell(cmd) if choice == "y" else f"User declined: {cmd}")
+        return results
+
+    def repl(self) -> None:
+        print(BANNER)
+        try:
+            backend, model = ai.pick_backend(ai.load_config(), "code")
+            say(f"  engine: {backend} · {model} · folder: {os.getcwd()}", "dim")
+        except ai.AIError as e:
+            say(str(e), "red")
+        say("  Type what you want in plain words. !cmd runs a command. /help for more.\n", "dim")
+        while True:
+            try:
+                text = input(f"{C['cyan']}{C['bold']}madz ❯ {C['off']}").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if not text:
+                continue
+            if text in ("/exit", "/quit", "exit", "quit"):
+                return
+            if text == "/clear":
+                self.messages = self.messages[:1]
+                say("context cleared", "dim")
+                continue
+            if text == "/auto":
+                self.auto = not self.auto
+                say(f"auto-run safe commands: {'ON' if self.auto else 'OFF'}", "yel")
+                continue
+            if text.startswith("/model"):
+                parts = text.split(maxsplit=1)
+                if len(parts) == 2:
+                    ai.save_user_setting("code_model", parts[1])
+                say(f"code model: {ai.load_config()['code_model']}", "dim")
+                continue
+            if text == "/help":
+                print(__doc__)
+                continue
+            if text.startswith("!"):
+                out = run_shell(text[1:])
+                self.messages.append({"role": "user", "content": f"(I ran this myself)\n{out}"})
+                continue
+            try:
+                self.turn(text)
+            except ai.AIError as e:
+                say(str(e), "red")
+
+
+def main(argv: list[str]) -> int:
+    if argv and argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if argv and argv[0] == "key" and len(argv) == 3:
+        f = ai.USER_CONF.parent / f"{argv[1]}.key"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(argv[2] + "\n")
+        f.chmod(0o600)
+        say(f"✓ saved {argv[1]} key", "green")
+        return 0
+    if argv and argv[0] == "model":
+        if len(argv) > 1:
+            ai.save_user_setting("code_model", argv[1])
+            if ai.ollama_up(ai.load_config()) and argv[1] not in ai.ollama_models(ai.load_config()):
+                subprocess.run(["ollama", "pull", argv[1]])
+        say(f"code model: {ai.load_config()['code_model']}")
+        return 0
+    if argv and argv[0] == "status":
+        cfg = ai.load_config()
+        say(f"ollama: {'up' if ai.ollama_up(cfg) else 'down'}  models: {', '.join(ai.ollama_models(cfg)) or '-'}")
+        say(f"nvidia key: {'set' if ai._secret('nvidia') else 'not set'}")
+        try:
+            say("active: %s · %s" % ai.pick_backend(cfg, "code"), "green")
+        except ai.AIError as e:
+            say(str(e), "red")
+        return 0
+    if argv and argv[0] == "cmd":
+        msgs = [{"role": "system", "content": "Convert the request into ONE bash command for Debian/KDE. "
+                 "Output only the command on one line. No explanation, no code fence."},
+                {"role": "user", "content": " ".join(argv[1:])}]
+        try:
+            out = ai.strip_thinking(ai.chat(msgs, purpose="code")).strip().strip("`")
+        except ai.AIError as e:
+            print(e, file=sys.stderr)
+            return 1
+        lines = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith(("bash", "sh"))]
+        print(lines[0].removeprefix("$ ") if lines else "")
+        return 0
+    if argv and argv[0] == "explain":
+        data = sys.stdin.read() if not sys.stdin.isatty() else " ".join(argv[1:])
+        msgs = [{"role": "system", "content": "Explain this terminal output or error simply, then give the fix."},
+                {"role": "user", "content": data[-12000:]}]
+        try:
+            stream_reply(msgs)
+        except ai.AIError as e:
+            say(str(e), "red")
+            return 1
+        return 0
+    session = Session(auto="--auto" in argv)
+    argv = [a for a in argv if a != "--auto"]
+    if argv:
+        try:
+            session.turn(" ".join(argv))
+        except ai.AIError as e:
+            say(str(e), "red")
+            return 1
+        return 0
+    session.repl()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

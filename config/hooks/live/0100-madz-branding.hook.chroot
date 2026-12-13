@@ -1,0 +1,45 @@
+#!/bin/sh
+# Brand the system as Madz OS (keeps ID_LIKE=debian so all Debian tools keep working)
+set -e
+cat > /etc/madz-release <<'R'
+PRETTY_NAME="Madz OS 1.0 (Nova)"
+NAME="Madz OS"
+VERSION_ID="1.0"
+VERSION="1.0 (Nova)"
+VERSION_CODENAME=trixie
+ID=madz
+ID_LIKE=debian
+HOME_URL="https://github.com/DevkodzDevs/madz-os"
+LOGO=madz-logo
+R
+dpkg-divert --local --rename --add /usr/lib/os-release || true
+cp /etc/madz-release /usr/lib/os-release
+ln -sf ../usr/lib/os-release /etc/os-release
+echo "Madz OS 1.0 \\n \\l" > /etc/issue
+install -Dm644 /usr/share/madz/madz-logo.svg /usr/share/icons/hicolor/scalable/apps/madz-logo.svg
+install -Dm644 /usr/share/madz/madz-logo.png /usr/share/pixmaps/madz-logo.png
+gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
+
+# Boot splash
+plymouth-set-default-theme madz 2>/dev/null || update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/madz/madz.plymouth 200
+
+# Login screen (SDDM Breeze with Madz wallpaper)
+mkdir -p /etc/sddm.conf.d /usr/share/sddm/themes/breeze
+cat > /etc/sddm.conf.d/10-madz.conf <<'S'
+[Theme]
+Current=breeze
+CursorTheme=breeze_cursors
+[General]
+DisplayServer=wayland
+S
+cat > /usr/share/sddm/themes/breeze/theme.conf.user <<'S'
+[General]
+background=/usr/share/wallpapers/MadzOS/contents/images/3840x2160.png
+type=image
+S
+
+# Shell integration for non-login shells too
+grep -q madz.sh /etc/bash.bashrc || echo '[ -f /etc/profile.d/madz.sh ] && . /etc/profile.d/madz.sh' >> /etc/bash.bashrc
+# New users get zsh
+sed -i 's|^#\?DSHELL=.*|DSHELL=/bin/zsh|' /etc/adduser.conf 2>/dev/null || true
+sed -i 's|^SHELL=.*|SHELL=/bin/zsh|' /etc/default/useradd 2>/dev/null || true

@@ -1,0 +1,102 @@
+#!/usr/bin/python3
+"""jarvis - the Madz OS assistant.
+
+  jarvis                 open the Jarvis HUD (or a text chat when there is no desktop)
+  jarvis "question"      ask from the terminal
+  jarvis brief           system briefing + proactive suggestions (also shown at login)
+  jarvis brief --notify  same, as a desktop notification
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/madz")
+import madz_ai as ai  # noqa: E402
+
+
+def persona(cfg: dict) -> str:
+    snap = ai.system_snapshot()
+    facts = "\n".join(f"- {k}: {v}" for k, v in snap.items())
+    return (
+        f"You are {cfg['assistant_name']}, the built-in AI of Madz OS: calm, sharp, a little witty, always useful. "
+        f"You talk to {cfg['user_name']}. Keep answers short unless asked for detail. "
+        "You can see live facts about this computer below; use them when relevant. "
+        "When an action on the computer would help, propose exactly one shell command in a ```bash block; "
+        "the user presses Run to execute it. Never claim you already did something you did not do.\n"
+        f"Live system facts:\n{facts}"
+    )
+
+
+def brief(notify: bool = False) -> int:
+    cfg = ai.load_config()
+    snap = ai.system_snapshot()
+    tips = ai.suggestions(snap)
+    hour = int(time.strftime("%H"))
+    part = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+    lines = [f"Good {part}, {cfg['user_name']}."]
+    if "ram" in snap:
+        lines.append(f"RAM {snap['ram']} · Disk {snap['disk_root']}" + (f" · Battery {snap['battery']}" if "battery" in snap else ""))
+    lu = snap.get("last_system_update") or {}
+    if lu:
+        lines.append(f"Last auto-update: {lu.get('when', '?')} ({lu.get('status', '?')}).")
+    lines += tips or ["All systems nominal."]
+    text = "\n".join(lines)
+    if notify and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        subprocess.run(["notify-send", "-a", cfg["assistant_name"], "-i", "/usr/share/madz/madz-logo.svg",
+                        f"{cfg['assistant_name']} briefing", text], check=False)
+    else:
+        print(text)
+    return 0
+
+
+def cli_chat(question: str | None) -> int:
+    cfg = ai.load_config()
+    msgs = [{"role": "system", "content": persona(cfg)}]
+    while True:
+        q = question if question is not None else input("\033[38;5;51myou ❯ \033[0m").strip()
+        if not q or q in ("exit", "quit"):
+            return 0
+        msgs.append({"role": "user", "content": q})
+        sys.stdout.write(f"\033[38;5;201m{cfg['assistant_name']} ❯ \033[0m")
+        reply = []
+        try:
+            for chunk in ai.chat_stream(msgs):
+                reply.append(chunk)
+                sys.stdout.write(chunk)
+                sys.stdout.flush()
+        except ai.AIError as e:
+            print(f"\n{e}")
+            return 1
+        print()
+        msgs.append({"role": "assistant", "content": ai.strip_thinking("".join(reply))})
+        if question is not None:
+            return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if argv and argv[0] == "brief":
+        return brief("--notify" in argv)
+    if argv:
+        return cli_chat(" ".join(argv))
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        try:
+            import jarvis_gui  # noqa: E402
+
+            return jarvis_gui.run(persona)
+        except ImportError as e:
+            print(f"(GUI unavailable: {e}; using text mode)")
+    try:
+        return cli_chat(None)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

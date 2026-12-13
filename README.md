@@ -1,0 +1,84 @@
+<p align="center"><img src="config/includes.chroot/usr/share/madz/madz-logo.png" width="120"></p>
+
+# Madz OS 1.0 "Nova"
+
+A futuristic, AI-native Linux distro for x86_64 PCs and laptops.
+Debian 13 (trixie) base · KDE Plasma 6 on Wayland · local AI built in.
+
+## What you get
+
+| Feature | What it does |
+|---|---|
+| **Jarvis** (`Meta+J`) | Floating neon HUD assistant. Knows your live system state (CPU, RAM, disk, battery, GPU, updates), answers anything, and proposes commands you run with one click. Optional voice replies (`voice = on`). Text mode: `jarvis "question"`. |
+| **Madz AI Terminal** (`Meta+Enter`) | Code by chatting, Claude-Code style. Type `madz` in any folder: describe what you want, the AI writes files (you see a diff first) and runs commands (you approve each one), reads the output and keeps going until the job is done. `/auto` lets safe commands run without asking. |
+| **Plain-English shell** | Type a sentence at the prompt (`find all pdf files bigger than 10mb`) and Madz answers instead of "command not found". `Ctrl+Space` turns the words on your prompt into a real command. `cmd 2>&1 \| madz explain` explains any error. |
+| **Local + cloud AI** | Default engine is [Ollama](https://ollama.com) with free open models (Qwen3, Qwen2.5-Coder; any Ollama model works). Models are picked for your RAM at first boot. Optional NVIDIA NIM cloud models (Nemotron, Llama, DeepSeek, Kimi...) with a free key from [build.nvidia.com](https://build.nvidia.com): `madz key nvidia nvapi-...`. Any OpenAI-compatible endpoint works too. |
+| **Self-updating** | `madz-update` runs daily: btrfs snapshot first (rollback-safe), then Debian packages, Flatpaks, firmware, the Ollama engine, and every AI model. If an NVIDIA GPU is found, it installs the driver so AI runs on the GPU. Security patches also install on their own. |
+| **Model channel** | Publish `models.json` in this repo and set `channel_url` in `/etc/madz/madz.conf`; every Madz OS machine adopts new recommended models on its next update, only if they fit its RAM. This is how the OS "upgrades itself before you ask". |
+| **Proactive Jarvis** | At login Jarvis gives a short briefing and warns before problems: disk almost full, memory pressure, reboot needed, failed update, new models added. |
+| **2040 look** | Madz Neon colour scheme (cyan/magenta on deep space), Madz Horizon 4K wallpaper, floating dock + top bar, blur, wobbly windows, translucent Konsole with JetBrains Mono, neon zsh prompt, pulsing boot splash, branded login and installer. |
+| **Installer** | Calamares graphical installer, btrfs by default (enables snapshots). |
+
+## Get the ISO
+
+**Easiest: GitHub Actions builds it for you.**
+1. Push this folder to a GitHub repo.
+2. Open the **Actions** tab → *Build Madz OS ISO* → wait ~40 min.
+3. Download `madz-os-iso` from the run's artifacts. Push a tag like `v1.0` to publish it as a Release.
+
+**On your own Debian/Ubuntu machine:** `sudo ./build.sh` (needs ~20 GB free).
+
+**Try it:** write the ISO to a USB with [Ventoy](https://ventoy.net), Balena Etcher or `dd`, boot it (live user `madz`), then click **Install Madz OS**. The AI engine and models download on the first boot after install (needs internet; 2–9 GB depending on RAM).
+
+## Using AI
+
+```bash
+madz                         # AI coding session in the current folder
+madz "make a todo app with flask and run it"
+madz status                  # which engine and models are active
+madz model qwen2.5-coder:14b # switch local coding model (downloads if needed)
+madz key nvidia nvapi-XXXX   # enable NVIDIA cloud models
+jarvis                       # open the HUD
+jarvis brief                 # system briefing
+sudo madz-update             # update everything now
+```
+
+Settings: `/etc/madz/madz.conf` (system) and `~/.config/madz/madz.conf` (yours).
+
+## Hardware guide
+
+| RAM | Local models picked | Feel |
+|---|---|---|
+| 4–6 GB | qwen3:1.7b, qwen2.5-coder:1.5b | basic; use NVIDIA cloud for heavy work |
+| 8 GB | qwen3:4b, qwen2.5-coder:3b | good |
+| 16 GB | qwen3:8b, qwen2.5-coder:7b | great |
+| 32 GB+ | qwen3:14b, qwen2.5-coder:14b | excellent (best with an NVIDIA GPU) |
+
+## Layout
+
+```
+auto/config                         live-build settings (Debian trixie, amd64, non-free firmware)
+config/package-lists/               everything installed in the ISO
+config/hooks/live/                  branding, services, installer setup (run inside the image)
+config/includes.chroot/             files copied into the OS
+  usr/lib/madz/madz_ai.py           AI core: Ollama / NVIDIA NIM / OpenAI-compatible, system awareness
+  usr/lib/madz/jarvis_gui.py        Jarvis HUD (PyQt6)
+  usr/local/bin/madz                AI terminal
+  usr/local/bin/jarvis              assistant CLI + launcher
+  usr/local/bin/madz-update         self-update engine (+ systemd timer)
+  usr/local/bin/madz-firstboot      picks models for your hardware, first update
+  usr/share/...                     theme: colours, Konsole, wallpaper, plasma layout, boot splash
+models.json                         model channel
+tests/                              lint + unit tests (run: ./tests/run.sh)
+.github/workflows/build-iso.yml     CI: test, build ISO, publish release
+```
+
+## Honest limits
+
+- The AI is as smart as the model running it. Small local models are fast and private but weaker than big cloud models; add an NVIDIA key for heavier tasks.
+- "Upgrades before you ask" means daily automatic updates of the system, apps and AI models, plus the model channel and proactive warnings. It cannot predict the future.
+- Nothing runs on your system without your OK, except safe commands in `/auto` mode and the scheduled updates.
+
+## Roadmap
+
+Voice wake word ("Hey Jarvis") with Whisper + Piper · Jarvis tools for settings/apps/files · Android companion (Termux) · remote desktop for phones · custom Plasma widgets.

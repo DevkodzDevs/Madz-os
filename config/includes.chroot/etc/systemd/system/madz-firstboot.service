@@ -1,0 +1,14 @@
+[Unit]
+Description=Madz OS first boot setup (AI engine + models)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/madz/firstboot-done
+ConditionPathExists=!/run/live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/madz-firstboot
+TimeoutStartSec=3h
+
+[Install]
+WantedBy=multi-user.target

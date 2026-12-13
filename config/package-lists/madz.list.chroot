@@ -1,0 +1,84 @@
+# ---- Desktop: KDE Plasma 6 (Wayland) ----
+kde-plasma-desktop
+sddm
+sddm-theme-breeze
+kwin-wayland
+konsole
+dolphin
+kate
+ark
+spectacle
+gwenview
+okular
+plasma-nm
+plasma-pa
+plasma-systemmonitor
+kde-config-sddm
+breeze-gtk-theme
+xdg-desktop-portal-kde
+kwalletmanager
+partitionmanager
+
+# ---- Look & feel ----
+fonts-jetbrains-mono
+fonts-inter
+fonts-noto-color-emoji
+papirus-icon-theme
+plymouth
+plymouth-themes
+librsvg2-bin
+
+# ---- Installer ----
+calamares
+calamares-settings-debian
+
+# ---- Madz AI stack (runtime) ----
+python3
+python3-pyqt6
+python3-psutil
+espeak-ng
+libnotify-bin
+curl
+ca-certificates
+zstd
+pciutils
+jq
+
+# ---- Self-updating system ----
+unattended-upgrades
+apt-listchanges
+flatpak
+plasma-discover
+plasma-discover-backend-flatpak
+snapper
+btrfs-progs
+
+# ---- Dev / terminal power tools ----
+git
+build-essential
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+firefox-esr
+fzf
+ripgrep
+fd-find
+bat
+eza
+btop
+fastfetch
+neovim
+python3-pip
+python3-venv
+nodejs
+npm
+
+# ---- Hardware ----
+firmware-linux
+firmware-iwlwifi
+firmware-realtek
+firmware-misc-nonfree
+nvidia-detect
+linux-headers-amd64
+bluez
+power-profiles-daemon

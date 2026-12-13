@@ -1,0 +1,89 @@
+#!/bin/bash
+# madz-update: keeps Madz OS current without being asked.
+#  1. snapshot (btrfs + snapper, if available) so any update can be rolled back
+#  2. Debian packages (security + regular), Flatpak apps, firmware
+#  3. Ollama engine + every installed AI model (pull = fetch newer weights if published)
+#  4. optional model "channel" -> adopt newly recommended models automatically
+#  5. NVIDIA GPU? install the driver so local AI runs on the GPU
+set -uo pipefail
+export DEBIAN_FRONTEND=noninteractive
+LOG=/var/log/madz-update.log
+STATE=/var/lib/madz
+CONF=/etc/madz/madz.conf
+mkdir -p "$STATE"
+exec > >(tee -a "$LOG") 2>&1
+
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo madz-update"; exit 1; }
+
+conf() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -1; }
+step() { printf '\n\033[38;5;51m▶ %s\033[0m\n' "$*"; }
+STATUS=ok
+NEW_MODELS=()
+fail() { echo "!! $*"; STATUS=failed; }
+
+online() { curl -fsS --max-time 8 -o /dev/null https://github.com; }
+for _ in $(seq 1 30); do online && break; sleep 10; done
+online || { echo "No internet, skipping update."; exit 0; }
+
+echo "=== Madz update $(date -Is) ==="
+
+if command -v snapper >/dev/null && snapper -c root list >/dev/null 2>&1; then
+  step "Snapshot before update"
+  snapper -c root create --description "madz-update $(date +%F)" --cleanup-algorithm number || true
+fi
+
+step "System packages"
+apt-get update -q || fail "apt update"
+apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade || fail "apt upgrade"
+apt-get -y -q autoremove --purge || true
+
+if command -v flatpak >/dev/null; then
+  step "Flatpak apps"
+  flatpak update -y --noninteractive || fail "flatpak"
+fi
+
+if command -v fwupdmgr >/dev/null; then
+  step "Firmware"
+  fwupdmgr refresh --force >/dev/null 2>&1; fwupdmgr update -y --no-reboot-check >/dev/null 2>&1 || true
+fi
+
+step "AI engine (Ollama)"
+latest=$(curl -fsS --max-time 15 https://api.github.com/repos/ollama/ollama/releases/latest | jq -r .tag_name 2>/dev/null | sed 's/^v//')
+current=$(ollama --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | tail -1)
+if [ -z "$current" ] || { [ -n "$latest" ] && [ "$latest" != "$current" ]; }; then
+  echo "Ollama ${current:-none} -> ${latest:-latest}"
+  curl -fsSL https://ollama.com/install.sh | sh || fail "ollama install"
+else
+  echo "Ollama $current is current."
+fi
+systemctl enable --now ollama >/dev/null 2>&1 || true
+for _ in $(seq 1 20); do curl -fs http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+
+step "AI models"
+mapfile -t installed < <(ollama list 2>/dev/null | awk 'NR>1{print $1}')
+wanted=("$(conf chat_model)" "$(conf code_model)")
+channel=$(conf channel_url)
+if [ -n "$channel" ]; then
+  ram_gb=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024 ))
+  # models.json: {"models":[{"name":"qwen3:8b","min_ram_gb":12,"role":"chat"}, ...]}
+  mapfile -t chan < <(curl -fsS --max-time 20 "$channel" | jq -r --argjson r "$ram_gb" '.models[] | select((.min_ram_gb // 0) <= $r) | .name' 2>/dev/null)
+  for m in "${chan[@]}"; do
+    [[ " ${installed[*]} " == *" $m "* ]] || NEW_MODELS+=("$m")
+    wanted+=("$m")
+  done
+fi
+for m in "${installed[@]}" "${wanted[@]}"; do
+  [ -n "$m" ] || continue
+  [[ " ${done_models:-} " == *" $m "* ]] && continue
+  done_models="${done_models:-} $m"
+  echo "pull $m"; ollama pull "$m" >/dev/null 2>&1 || fail "pull $m"
+done
+
+if lspci 2>/dev/null | grep -qi 'vga.*nvidia\|3d.*nvidia' && ! dpkg -s nvidia-driver >/dev/null 2>&1; then
+  step "NVIDIA GPU detected: installing driver for GPU-accelerated AI"
+  apt-get -y -q install nvidia-driver firmware-misc-nonfree && touch "$STATE/nvidia-reboot" || fail "nvidia driver"
+fi
+
+newj=$(printf '%s\n' "${NEW_MODELS[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')
+printf '{"when":"%s","status":"%s","new_models":%s}\n' "$(date '+%d %b %H:%M')" "$STATUS" "$newj" > "$STATE/last-update.json"
+echo "=== done: $STATUS ==="

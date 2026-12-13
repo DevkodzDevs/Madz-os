@@ -1,0 +1,67 @@
+name: Build Madz OS ISO
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"   # weekly rebuild so fresh ISOs always carry the latest Debian updates
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and unit tests
+        run: |
+          pip install shellcheck-py
+          ./tests/run.sh
+
+  iso:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install live-build
+        run: |
+          apt-get update
+          apt-get install -y live-build debootstrap xorriso squashfs-tools mtools dosfstools ca-certificates
+      - name: Check package list exists in Debian
+        run: |
+          sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources
+          apt-get update -q
+          missing=$(grep -vE '^\s*(#|$)' config/package-lists/*.list.chroot | xargs -n1 sh -c 'apt-cache show "$0" >/dev/null 2>&1 || echo "$0"')
+          if [ -n "$missing" ]; then echo "::error::Packages not in Debian trixie: $missing"; exit 1; fi
+      - name: Build ISO
+        run: |
+          lb config
+          lb build
+          ls -lh *.iso
+      - name: Checksums
+        run: |
+          ISO=$(ls *.iso | head -1)
+          mv "$ISO" madz-os-amd64.iso
+          sha256sum madz-os-amd64.iso > madz-os-amd64.iso.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: madz-os-iso
+          path: |
+            madz-os-amd64.iso
+            madz-os-amd64.iso.sha256
+          retention-days: 14
+      - name: Publish release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            madz-os-amd64.iso
+            madz-os-amd64.iso.sha256

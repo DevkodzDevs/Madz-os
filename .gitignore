@@ -1,0 +1,14 @@
+*.iso
+*.iso.sha256
+build.log
+.build/
+cache/
+chroot/
+binary/
+config/binary
+config/bootstrap
+config/chroot
+config/common
+config/source
+config/*.conf
+__pycache__/

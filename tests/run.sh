@@ -1,0 +1,13 @@
+#!/bin/bash
+# Static checks + unit tests that run anywhere (no ISO build needed).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+R=config/includes.chroot
+echo "== python syntax"
+python3 -m py_compile $R/usr/lib/madz/*.py $R/usr/local/bin/madz $R/usr/local/bin/jarvis
+echo "== shellcheck"
+shellcheck -S warning auto/* build.sh tests/run.sh config/hooks/live/*.hook.chroot \
+  $R/usr/local/bin/madz-update $R/usr/local/bin/madz-firstboot $R/etc/profile.d/madz.sh
+echo "== unit tests"
+python3 tests/test_madz.py
+echo "ALL GOOD"

@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/LookAndFeel",
+  "KPlugin": {
+    "Id": "org.madz.desktop",
+    "Name": "Madz Neon",
+    "Description": "Madz OS futuristic neon desktop",
+    "Authors": [{ "Name": "Madz OS" }],
+    "License": "GPL-2.0+",
+    "Version": "1.0"
+  },
+  "X-Plasma-APIVersion": "2"
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+DefaultProfile=Madz.profile
+
+[MainWindow]
+MenuBar=Disabled
+ToolBarsMovable=Disabled
+
+[TabBar]
+TabBarPosition=Top
+CloseTabOnMiddleMouseButton=true

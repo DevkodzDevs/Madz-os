@@ -1,0 +1,25 @@
+#!/bin/bash
+# Runs once after installation: pick AI models that fit this PC, set up snapshots, run first update.
+set -uo pipefail
+STATE=/var/lib/madz
+CONF=/etc/madz/madz.conf
+mkdir -p "$STATE"
+[ -e "$STATE/firstboot-done" ] && exit 0
+# Never run in the live session (would download GBs into RAM).
+grep -q 'boot=live' /proc/cmdline && exit 0
+
+ram_gb=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024 ))
+if   [ "$ram_gb" -ge 30 ]; then chat=qwen3:14b;  code=qwen2.5-coder:14b
+elif [ "$ram_gb" -ge 14 ]; then chat=qwen3:8b;   code=qwen2.5-coder:7b
+elif [ "$ram_gb" -ge 7 ];  then chat=qwen3:4b;   code=qwen2.5-coder:3b
+else                            chat=qwen3:1.7b; code=qwen2.5-coder:1.5b
+fi
+sed -i "s|^chat_model *=.*|chat_model = $chat|; s|^code_model *=.*|code_model = $code|" "$CONF"
+echo "RAM ${ram_gb}G -> chat=$chat code=$code"
+
+if [ "$(findmnt -no FSTYPE /)" = "btrfs" ] && command -v snapper >/dev/null; then
+  snapper -c root create-config / 2>/dev/null || true
+  snapper -c root set-config TIMELINE_CREATE=no NUMBER_LIMIT=10 2>/dev/null || true
+fi
+
+/usr/local/bin/madz-update && touch "$STATE/firstboot-done"

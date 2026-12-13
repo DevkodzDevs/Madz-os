@@ -1,0 +1,20 @@
+# shellcheck shell=bash
+# Madz OS shell integration (bash + zsh)
+alias ai='madz'
+alias '??'='madz'
+alias ls='eza --icons --group-directories-first' 2>/dev/null
+alias cat='batcat --paging=never --style=plain' 2>/dev/null
+alias fd='fdfind'
+
+# Type plain English at the prompt: if it is not a command and looks like a sentence, Madz answers.
+__madz_nl() {
+  if [ "$#" -ge 3 ] && [ -t 1 ] && command -v madz >/dev/null; then
+    printf '\033[38;5;201m◆ not a command, asking Madz AI…\033[0m\n'
+    madz "$*"
+    return $?
+  fi
+  printf '%s: command not found\n' "$1" >&2
+  return 127
+}
+command_not_found_handle() { __madz_nl "$@"; }   # bash
+command_not_found_handler() { __madz_nl "$@"; }  # zsh
